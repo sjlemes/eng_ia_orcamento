@@ -75,6 +75,13 @@ def buscar_precos_web(consulta: str) -> str:
 
     return "\n".join(resultados) if resultados else "Nenhum resultado encontrado na busca."
 
+#nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
+# Inicialização nosso_llm com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render
+nosso_llm = LLM(
+    model="gemini/gemini-3.8-flash",
+    api_key=os.getenv("GEMINI_API_KEY"),
+    temperature=0.1
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -102,14 +109,6 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
-
-#nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
-# Inicialização nosso_llm com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render
-nosso_llm = LLM(
-    model="gemini/gemini-3.8-flash",
-    api_key=os.getenv("GEMINI_API_KEY"),
-    temperature=0.1
-)
 
 ferramenta_scrape = ScrapeWebsiteTool()
 
