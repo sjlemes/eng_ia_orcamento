@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from crewai import LLM
+from google import genai
 
 #TIMEOUT_SERVIDOR_SEGUNDOS = 85.0  # Ligeiramente menor que os 90s do Fetch no front-end
 TIMEOUT_SERVIDOR_SEGUNDOS = 180.0  # Ligeiramente menor que os 180s do Fetch no front-end
@@ -75,13 +76,14 @@ def buscar_precos_web(consulta: str) -> str:
 
     return "\n".join(resultados) if resultados else "Nenhum resultado encontrado na busca."
 
-#nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
+client = genai.Client()
+nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
 # Inicialização nosso_llm com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render
-nosso_llm = LLM(
-    model="gemini/gemini-3.8-flash",
-    api_key=os.getenv("GEMINI_API_KEY"),
-    temperature=0.1
-)
+#nosso_llm = LLM(
+    #model="gemini/gemini-3.8-flash",
+    #api_key=os.getenv("GEMINI_API_KEY"),
+    #temperature=0.1
+#)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
