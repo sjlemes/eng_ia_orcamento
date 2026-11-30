@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<!-- ESTE ORCAMENTO.HTML aciona o EndPoint/pesquisar de modo assincrono. Envinado e recebendo json e renderizando card com javascript no front-end (MESMO MODO QUE ANDROID JETPACK COMPOSE)-->
+<!-- Se usar jinja2 o envio e reposta não são por json e rederização card é feito no back-end. No front-end fica somente html-->
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orçamento Técnico de Equipamentos Elétricos</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}" />
+</head>
+<body>
+  <div class="container">
+    <header class="page-header">
+      <span class="badge">Engenharia Elétrica • Agente Autônomo IA</span>
+      <h1 class="page-title">Pesquisa e Orçamento de Equipamentos Elétricos</h1>
+      <p class="page-subtitle">
+        Informe tensão, potência/corrente, norma ou aplicação para levantar especificações e faixas de preço.
+      </p>
+    </header>
+
+    <!-- Formulário de Requisição via Fetch -->
+    <section class="card form-card no-print">
+      <form id="form-orcamento" action="/pesquisar" method="post">
+        <div class="form-group">
+          <label for="parametros" class="form-label">Parâmetros do Equipamento</label>
+          <textarea
+            id="parametros"
+            name="parametros"
+            rows="3"
+            required
+            minlength="3"
+            placeholder="Ex.: Transformador a seco 15 kV / 380-220V, 300 kVA, trifásico, IP00, NBR 5356"
+            class="form-textarea"
+          >{{ parametros or "" }}</textarea>
+        </div>
+
+        <div class="form-actions">
+          <p class="helper-text">
+            Valores exibidos são estimativas de pesquisa web sujeitas a cotação formal e impostos.
+          </p>
+          <button id="btn-enviar" type="submit" class="btn btn-primary">
+            <span id="spinner" class="spinner" aria-hidden="true"></span>
+            <span id="btn-texto">Gerar Orçamento</span>
+          </button>
+        </div>
+
+        <div id="status-bar" class="status-bar" role="status" aria-live="polite">
+          <div class="status-left">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="status-mensagem">Consultando agente IA... (0s)</span>
+          </div>
+          <button id="btn-cancelar" type="button" class="btn btn-cancel">
+            Cancelar busca
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Feedback de Erro ou Cancelamento/Timeout -->
+    <div id="feedback-box" style="display: none;"></div>
+
+    <!-- Container Dinâmico dos Cards -->
+    <section id="resultados-container" class="results-section" style="display: none;"></section>
+  </div>
+
+  <script>
+    const TIMEOUT_MS = 120000; // 90 segundos
+
+    const form = document.getElementById("form-orcamento");
+    const textarea = document.getElementById("parametros");
+    const btnEnviar = document.getElementById("btn-enviar");
+    const spinner = document.getElementById("spinner");
+    const btnTexto = document.getElementById("btn-texto");
+    const statusBar = document.getElementById("status-bar");
+    const statusMensagem = document.getElementById("status-mensagem");
+    const btnCancelar = document.getElementById("btn-cancelar");
+    const feedbackBox = document.getElementById("feedback-box");
+    const resultadosContainer = document.getElementById("resultados-container");
+
+    let controller = null;
+    let timeoutId = null;
+    let timerInterval = null;
+    let motivoAborto = null; // "cancelado" | "timeout" | null
+
+    function formatarMoedaBR(valor, moeda = "BRL") {
+      if (valor === null || valor === undefined || Number.isNaN(Number(valor))) {
+        return "Sob consulta";
+      }
+      const formatado = Number(valor).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      return moeda === "BRL" ? `R$ ${formatado}` : `${moeda} ${formatado}`;
+    }
+
+    function escaparHTML(texto) {
+      const div = document.createElement("div");
+      div.textContent = texto ?? "";
+      return div.innerHTML;
+    }
+
+    function mostrarFeedback(tipo, titulo, mensagem) {
+      const classe = tipo === "warning" ? "alert-warning" : "alert-error";
+      feedbackBox.className = classe;
+      feedbackBox.innerHTML = `<strong>${escaparHTML(titulo)}</strong> ${escaparHTML(mensagem)}`;
+      feedbackBox.style.display = "block";
+    }
+
+    function limparFeedback() {
+      feedbackBox.style.display = "none";
+      feedbackBox.innerHTML = "";
+    }
+
+    function limparTimers() {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+    }
+
+    function definirEstadoCarregando(carregando) {
+      btnEnviar.disabled = carregando;
+      textarea.disabled = carregando;
+      spinner.classList.toggle("is-visible", carregando);
+      btnTexto.textContent = carregando ? "Consultando..." : "Gerar Orçamento";
+      statusBar.classList.toggle("is-visible", carregando);
+
+      if (!carregando) {
+        limparTimers();
+        controller = null;
+        motivoAborto = null;
+      }
+    }
+
+    function cancelarRequisicao(motivo = "cancelado") {
+      if (!controller) return;
+      motivoAborto = motivo;
+      controller.abort();
+    }
+
+    function renderizarOrcamento(payload) {
+      const orcamento = payload?.orcamento;
+      if (!orcamento) {
+        mostrarFeedback("error", "Resposta inesperada:", "O servidor não retornou os dados do orçamento.");
+        return;
+      }
+
+      const itens = Array.isArray(orcamento.itens) ? orcamento.itens : [];
+      const moedaPadrao = (itens[0] && itens[0].moeda) || "BRL";
+      const observacoes = Array.isArray(orcamento.observacoes_gerais) ? orcamento.observacoes_gerais : [];
+
+      const obsHTML = observacoes.length
+        ? `
+          <div class="obs-block">
+            <h3 class="obs-heading">Observações e Alertas</h3>
+            <ul class="obs-list">
+              ${observacoes.map((obs) => `<li class="obs-item">• ${escaparHTML(obs)}</li>`).join("")}
+            </ul>
+          </div>
+        `
+        : "";
+
+      const cardsHTML = itens
+        .map((item) => {
+          const moedaItem = item.moeda || "BRL";
+          const specs = Array.isArray(item.especificacoes_tecnicas) ? item.especificacoes_tecnicas : [];
+          const specsHTML = specs.length
+            ? `
+              <h4 class="spec-list-title">Especificações Técnicas</h4>
+              <ul class="spec-list">
+                ${specs.map((spec) => `<li>${escaparHTML(spec)}</li>`).join("")}
+              </ul>
+            `
+            : "";
+
+          const fonte = item.fonte_ou_url
+            ? item.fonte_ou_url.startsWith("http")
+              ? `<div class="source-line">Fonte: <a href="${escaparHTML(item.fonte_ou_url)}" target="_blank" rel="noopener noreferrer">${escaparHTML(item.fonte_ou_url)}</a></div>`
+              : `<div class="source-line">Fonte: <span>${escaparHTML(item.fonte_ou_url)}</span></div>`
+            : "";
+
+          return `
+            <article class="card equip-card">
+              <div>
+                <div class="equip-top">
+                  <h3 class="equip-title">${escaparHTML(item.nome_equipamento)}</h3>
+                  <span class="currency-tag">${escaparHTML(moedaItem)}</span>
+                </div>
+
+                <div class="specs-meta">
+                  <div class="meta-box">
+                    <span class="meta-label">Tensão Nominal</span>
+                    <span class="meta-value">${escaparHTML(item.tensao_nominal)}</span>
+                  </div>
+                  <div class="meta-box">
+                    <span class="meta-label">Potência / Corrente</span>
+                    <span class="meta-value">${escaparHTML(item.potencia_ou_corrente)}</span>
+                  </div>
+                </div>
+
+                ${specsHTML}
+              </div>
+
+              <div class="equip-footer">
+                <div class="price-grid">
+                  <div class="price-box">
+                    <span class="price-label">Mínimo</span>
+                    <span class="price-amount">${escaparHTML(formatarMoedaBR(item.preco_minimo, moedaItem))}</span>
+                  </div>
+                  <div class="price-box price-box--highlight">
+                    <span class="price-label">Médio</span>
+                    <span class="price-amount">${escaparHTML(formatarMoedaBR(item.preco_medio, moedaItem))}</span>
+                  </div>
+                  <div class="price-box">
+                    <span class="price-label">Máximo</span>
+                    <span class="price-amount">${escaparHTML(formatarMoedaBR(item.preco_maximo, moedaItem))}</span>
+                  </div>
+                </div>
+                ${fonte}
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+
+      resultadosContainer.innerHTML = `
+        <div class="card">
+          <div class="summary-header">
+            <div class="summary-content">
+              <h2 class="section-title">Parecer Técnico e Resumo</h2>
+              <p class="summary-text">${escaparHTML(orcamento.resumo_tecnico)}</p>
+            </div>
+
+            <div class="total-box">
+              <span class="total-label">Total Estimado (Médio)</span>
+              <span class="total-value">${escaparHTML(formatarMoedaBR(orcamento.total_estimado, moedaPadrao))}</span>
+            </div>
+          </div>
+          ${obsHTML}
+        </div>
+
+        <div>
+          <div class="items-toolbar">
+            <h2 class="section-title" style="margin: 0;">
+              Equipamentos Orçados (${itens.length})
+            </h2>
+            <button id="btn-exportar-pdf" type="button" class="btn btn-secondary no-print">
+              Exportar PDF
+            </button>
+          </div>
+
+          <div class="items-grid">
+            ${cardsHTML}
+          </div>
+        </div>
+      `;
+
+      resultadosContainer.style.display = "flex";
+
+      const btnExportarPdf = document.getElementById("btn-exportar-pdf");
+      if (btnExportarPdf) {
+        btnExportarPdf.addEventListener("click", () => window.print());
+      }
+    }
+
+    btnCancelar.addEventListener("click", () => {
+      cancelarRequisicao("cancelado");
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      const parametrosLimpos = textarea.value.trim();
+      if (parametrosLimpos.length < 3) {
+        mostrarFeedback("error", "Parâmetros inválidos:", "Informe ao menos 3 caracteres.");
+        return;
+      }
+
+      limparFeedback();
+      resultadosContainer.style.display = "none";
+      resultadosContainer.innerHTML = "";
+
+      controller = new AbortController();
+      motivoAborto = null;
+      definirEstadoCarregando(true);
+
+      const inicio = Date.now();
+      const atualizarStatus = () => {
+        const segundos = Math.floor((Date.now() - inicio) / 1000);
+        const etapa =
+          segundos < 10
+            ? "Buscando fornecedores e especificações na web..."
+            : "Consolidando preços e estruturando o orçamento...";
+        statusMensagem.textContent = `${etapa} (${segundos}s)`;
+      };
+
+      atualizarStatus();
+      timerInterval = setInterval(atualizarStatus, 1000);
+      timeoutId = setTimeout(() => {
+        cancelarRequisicao("timeout");
+      }, TIMEOUT_MS);
+
+      try {
+        const resposta = await fetch("/pesquisar", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+          },
+          body: JSON.stringify({ parametros: parametrosLimpos }),
+          signal: controller.signal,
+        });
+
+        const dados = await resposta.json().catch(() => null);
+
+        if (!resposta.ok) {
+          const detalhe = dados?.detail || `Falha HTTP ${resposta.status}`;
+          mostrarFeedback("error", "Erro na consulta:", detalhe);
+          return;
+        }
+
+        renderizarOrcamento(dados);
+      } catch (erro) {
+        if (erro.name === "AbortError") {
+          if (motivoAborto === "timeout") {
+            mostrarFeedback(
+              "warning",
+              "Tempo limite atingido:",
+              `A pesquisa excedeu ${TIMEOUT_MS / 1000}s. Tente detalhar melhor os parâmetros ou tentar novamente.`
+            );
+          } else {
+            mostrarFeedback("warning", "Busca cancelada:", "A requisição foi interrompida por você.");
+          }
+        } else {
+          mostrarFeedback("error", "Erro de rede:", erro.message || "Não foi possível conectar ao servidor.");
+        }
+      } finally {
+        definirEstadoCarregando(false);
+      }
+    });
+  </script>
+</body>
+</html>
