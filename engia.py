@@ -13,8 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from google import genai
-from google.genai import types
+from crewai import LLM
 
 #TIMEOUT_SERVIDOR_SEGUNDOS = 85.0  # Ligeiramente menor que os 90s do Fetch no front-end
 TIMEOUT_SERVIDOR_SEGUNDOS = 180.0  # Ligeiramente menor que os 180s do Fetch no front-end
