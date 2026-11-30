@@ -13,12 +13,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from crewai import LLM
-from google import genai
 
 #TIMEOUT_SERVIDOR_SEGUNDOS = 85.0  # Ligeiramente menor que os 90s do Fetch no front-end
 TIMEOUT_SERVIDOR_SEGUNDOS = 180.0  # Ligeiramente menor que os 180s do Fetch no front-end
-
 
 class ItemOrcamento(BaseModel):
     nome_equipamento: str = Field(..., description="Nome e modelo do equipamento elétrico")
@@ -34,7 +31,6 @@ class ItemOrcamento(BaseModel):
     moeda: str = Field("BRL", description="Código da moeda (ex: BRL, USD)")
     fonte_ou_url: Optional[str] = Field(None, description="URL ou referência da pesquisa")
 
-
 class RelatorioOrcamento(BaseModel):
     resumo_tecnico: str = Field(..., description="Parecer técnico breve sobre os itens pesquisados")
     itens: List[ItemOrcamento] = Field(..., description="Lista de equipamentos orçados")
@@ -43,7 +39,6 @@ class RelatorioOrcamento(BaseModel):
         default_factory=list,
         description="Alertas sobre impostos, prazo, frete ou necessidade de cotação formal",
     )
-
 
 class RequisicaoPesquisar(BaseModel):
     parametros: str = Field(
@@ -76,14 +71,10 @@ def buscar_precos_web(consulta: str) -> str:
 
     return "\n".join(resultados) if resultados else "Nenhum resultado encontrado na busca."
 
-client = genai.Client()
-nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
-# Inicialização nosso_llm com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render
-#nosso_llm = LLM(
-    #model="gemini/gemini-3.8-flash",
-    #api_key=os.getenv("GEMINI_API_KEY"),
-    #temperature=0.1
-#)
+print("=== DEBUG ENV ===")
+print("GEMINI_API_KEY existe?", "GEMINI_API_KEY" in os.environ)
+print("Valor (primeiros 8 chars):", str(os.environ.get("GEMINI_API_KEY"))[:8] if os.environ.get("GEMINI_API_KEY") else None)
+print("=================")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -112,8 +103,8 @@ app.add_middleware(
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
+nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
 ferramenta_scrape = ScrapeWebsiteTool()
-
 
 def _executar_crew_orcamento(parametros_limpos: str) -> RelatorioOrcamento:
     pesquisador = Agent(
