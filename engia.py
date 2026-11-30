@@ -13,6 +13,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+from google import genai
+from google.genai import types
 
 #TIMEOUT_SERVIDOR_SEGUNDOS = 85.0  # Ligeiramente menor que os 90s do Fetch no front-end
 TIMEOUT_SERVIDOR_SEGUNDOS = 180.0  # Ligeiramente menor que os 180s do Fetch no front-end
@@ -103,7 +105,11 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 #nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
-nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
+#nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
+# Inicialização do client com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render.
+client = genai.Client()
+GOOGLE_API_KEY = os.environ.get("GEMINI_API_KEY")
+client = genai.Client(api_key=GOOGLE_API_KEY)
 ferramenta_scrape = ScrapeWebsiteTool()
 
 
