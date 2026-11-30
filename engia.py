@@ -105,9 +105,13 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 #nosso_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.1)
-#client = genai.Client()
-GOOGLE_API_KEY = os.environ.get("GEMINI_API_KEY")
-client = genai.Client(api_key=GOOGLE_API_KEY)
+# Inicialização nosso_llm com a nova SDK (busca automaticamente GEMINI_API_KEY no ambiente) - Para rodar no Render
+nosso_llm = LLM(
+    model="gemini/gemini-3.8-flash",
+    api_key=os.getenv("GEMINI_API_KEY"),
+    temperature=0.1
+)
+
 ferramenta_scrape = ScrapeWebsiteTool()
 
 
@@ -125,7 +129,7 @@ def _executar_crew_orcamento(parametros_limpos: str) -> RelatorioOrcamento:
         tools=[buscar_precos_web, ferramenta_scrape],
         max_iter=3,
         verbose=True,
-        llm=client,
+        llm=nosso_llm,
     )
 
     tarefa_pesquisa = Task(
